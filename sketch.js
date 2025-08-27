@@ -39,34 +39,49 @@ class Animator {
 }
 
 class Node {
-  constructor(pos, f, z, r, col) {
-    this.animator = new Animator(pos, f, z, r);
-    this.color = col || color(100, 200, 255);
-    this.size = 50;
+  constructor(pos) {
+    this.animator = new Animator(pos, 2.0, 0.8, 1.0);
     this.isDragging = false;
+    this.links = []; // { node: Node, restLength: number }
   }
 
   update(dt, target) {
     if (this.isDragging) {
-      this.animator.set(createVector(mouseX, mouseY));
+      this.animator.update(dt, createVector(mouseX, mouseY));
     } else {
       this.animator.update(dt, target);
     }
+  }
+
+  addLink(other, restLength) {
+    this.links.push({ node: other, restLength });
   }
 
   getPos() {
     return this.animator.get();
   }
 
-  draw() {
-    let p = this.getPos();
-    let fillColor = this.color;
+  drawEdges() {
+    let pos = this.getPos();
+
     if (this.isDragging) {
-      fillColor = lerpColor(this.color, color(0, 0, 0), 0.4);
+      stroke("orange");
     }
-    fill(fillColor);
+    else {
+      stroke("gray");
+    }
+    for (let link of this.links) {
+      let otherPos = link.node.getPos();
+      line(pos.x, pos.y, otherPos.x, otherPos.y);
+    }
+  }
+
+  drawCircle() {
+    let pos = this.getPos();
+
+    fill(this.isDragging ? "orange" : "skyblue");
     noStroke();
-    ellipse(p.x, p.y, this.size, this.size);
+    ellipse(pos.x, pos.y, 40, 40);
   }
 
   contains(mx, my) {
@@ -76,40 +91,65 @@ class Node {
 }
 
 let nodes = [];
-let restLength = 100;
-let numNodes = 5;
 
 function setup() {
   createCanvas(windowWidth, windowHeight);
 
-  for (let i = 0; i < numNodes; i++) {
-    let pos = createVector(width / 2 + i * restLength, height / 2);
-    let col = color(100 + i * 30, 200 - i * 20, 255 - i * 30);
-    nodes.push(new Node(pos, 5.0, 0.6, 0.7, col));
-  }
+  // Create nodes
+  let a = new Node(createVector(width/2, height/2));
+  let b = new Node(createVector(width/2 - 100, height/2));
+  let c = new Node(createVector(width/2 + 100, height/2));
+  let d = new Node(createVector(width/2, height/2 - 100));
+  let e = new Node(createVector(width/2, height/2 + 100));
+  let f = new Node(createVector(width/2 + 150, height/2 + 100));
+
+  let a2 = new Node(createVector(width/2, height/2));
+  let b2 = new Node(createVector(width/2 - 100, height/2));
+  let c2 = new Node(createVector(width/2 + 100, height/2));
+  let d2 = new Node(createVector(width/2, height/2 - 100));
+  let e2 = new Node(createVector(width/2, height/2 + 100));
+  let f2 = new Node(createVector(width/2 + 150, height/2 + 100));
+
+  // Connect links
+  a.addLink(b, 100);
+  a.addLink(c, 80);
+  a.addLink(d, 70);
+  a.addLink(e, 130);
+
+  d.addLink(f, 120);
+  e.addLink(f, 120);
+
+  f.addLink(f2, 50);
+
+  a2.addLink(b2, 100);
+  a2.addLink(c2, 100);
+  a2.addLink(d2, 100);
+  a2.addLink(e2, 100);
+  d2.addLink(f2, 120);
+  e2.addLink(f2, 120);
+
+  nodes = [a, b, c, d, e, f, a2, b2, c2, d2, e2, f2];
 }
 
 function draw() {
   background(240);
   let dt = deltaTime / 1000.0;
 
-  // Step 1: initialize each node's target as its current pos
-  let targets = nodes.map(n => n.getPos());
+  // --- Step 1: prepare targets
+  let targets = nodes.map(n => n.getPos().copy());
 
-  // Step 2: accumulate bidirectional corrections
-  for (let i = 0; i < nodes.length - 1; i++) {
-    let p1 = nodes[i].getPos();
-    let p2 = nodes[i + 1].getPos();
-
-    let diff = p5.Vector.sub(p2, p1);
-    let distVal = diff.mag();
-
-    if (distVal > 0) {
-      let error = restLength - distVal;
-      let correction = diff.copy().normalize().mult(error * 0.5);
-
-      targets[i].sub(correction);      // pull i toward p2
-      targets[i + 1].add(correction);  // pull i+1 toward p1
+  // --- Step 2: apply spring forces from links
+  for (let node of nodes) {
+    let pi = node.getPos();
+    for (let link of node.links) {
+      let pj = link.node.getPos();
+      let diff = p5.Vector.sub(pj, pi);
+      let dist = diff.mag();
+      let lengthDiff = link.restLength - dist;
+      let correction = diff.copy().normalize().mult(lengthDiff * 0.5);
+      // push both ends
+      targets[nodes.indexOf(node)].sub(correction);
+      targets[nodes.indexOf(link.node)].add(correction);
     }
   }
 
@@ -139,42 +179,31 @@ function draw() {
   }
 
 
-  // Step 3: update animators toward their new targets
+  // --- Step 3: update animators
   for (let i = 0; i < nodes.length; i++) {
-    if (nodes[i].isDragging) {
-      nodes[i].update(dt, createVector(mouseX, mouseY));
-    } else {
-      nodes[i].update(dt, targets[i]);
-    }
+    nodes[i].update(dt, targets[i]);
   }
 
-  // Draw links
-  stroke(0, 150);
-  for (let i = 0; i < nodes.length - 1; i++) {
-    let p1 = nodes[i].getPos();
-    let p2 = nodes[i + 1].getPos();
-    line(p1.x, p1.y, p2.x, p2.y);
-  }
-
-  // Draw nodes
+  // --- Draw all ---
   for (let node of nodes) {
-    node.draw();
+    node.drawEdges();
+  }
+  for (let node of nodes) {
+    node.drawCircle();
   }
 }
 
-
-// --- Mouse interaction ---
 function mousePressed() {
-  for (let node of nodes) {
-    if (node.contains(mouseX, mouseY)) {
-      node.isDragging = true;
-      break;
+  for (let n of nodes) {
+    let pos = n.getPos();
+    if (dist(mouseX, mouseY, pos.x, pos.y) < 20) {
+      n.isDragging = true;
     }
   }
 }
 
 function mouseReleased() {
-  for (let node of nodes) {
-    node.isDragging = false;
+  for (let n of nodes) {
+    n.isDragging = false;
   }
 }
